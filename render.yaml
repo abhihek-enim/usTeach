@@ -2,6 +2,7 @@ services:
   - type: web
     name: usteach-signaling
     runtime: node
+    plan: free
     buildCommand: npm ci && npm run build --workspace @teaching-room/signaling
     startCommand: npm run start --workspace @teaching-room/signaling
     envVars:

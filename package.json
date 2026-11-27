@@ -1,0 +1,25 @@
+{
+  "name": "teaching-room",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web",
+    "apps/signaling"
+  ],
+  "scripts": {
+    "dev": "concurrently -k -n signaling,web -c blue,green \"npm:dev:signaling\" \"npm:dev:web\"",
+    "usTeach": "node scripts/dev-us-teach.mjs",
+    "dev:web": "npm run dev --workspace @teaching-room/web",
+    "dev:signaling": "npm run dev --workspace @teaching-room/signaling",
+    "build": "npm run build --workspace @teaching-room/web && npm run typecheck --workspace @teaching-room/signaling",
+    "typecheck": "npm run typecheck --workspace @teaching-room/web && npm run typecheck --workspace @teaching-room/signaling",
+    "lint": "npm run lint --workspace @teaching-room/web && npm run lint --workspace @teaching-room/signaling",
+    "test": "tsx --test apps/web/src/lib/collaboration/*.test.ts",
+    "format:check": "prettier --check .",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "prettier": "^3.6.2"
+  }
+}

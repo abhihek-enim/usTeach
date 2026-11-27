@@ -1,0 +1,137 @@
+@import "tailwindcss" source(".");
+
+:root {
+  font-family:
+    Inter,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
+  color: #e8e8ef;
+  background: #111117;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+}
+button {
+  font: inherit;
+}
+
+.notes-editor .notes-prosemirror {
+  min-height: 16rem;
+  outline: none;
+  color: #e8e8ef;
+  font-size: 0.9375rem;
+  line-height: 1.75;
+}
+
+.notes-editor .notes-prosemirror > * + * {
+  margin-top: 0.85em;
+}
+
+.notes-editor .notes-prosemirror h1,
+.notes-editor .notes-prosemirror h2,
+.notes-editor .notes-prosemirror h3 {
+  color: #fff;
+  font-weight: 650;
+  line-height: 1.25;
+}
+
+.notes-editor .notes-prosemirror h1 {
+  font-size: 1.75rem;
+}
+
+.notes-editor .notes-prosemirror h2 {
+  font-size: 1.375rem;
+}
+
+.notes-editor .notes-prosemirror ul,
+.notes-editor .notes-prosemirror ol {
+  padding-left: 1.5rem;
+}
+
+.notes-editor .notes-prosemirror ul {
+  list-style: disc;
+}
+
+.notes-editor .notes-prosemirror ol {
+  list-style: decimal;
+}
+
+.notes-editor .notes-prosemirror a {
+  color: #c4b5fd;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.notes-editor .notes-prosemirror pre {
+  overflow-x: auto;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 0.75rem;
+  background: rgb(0 0 0 / 0.25);
+  padding: 0.75rem 1rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875rem;
+}
+
+.notes-editor .notes-prosemirror code {
+  border-radius: 0.25rem;
+  background: rgb(255 255 255 / 0.08);
+  padding: 0.1rem 0.25rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+}
+
+.notes-editor .notes-prosemirror pre code {
+  background: transparent;
+  padding: 0;
+}
+
+.collaboration-carets__caret {
+  position: relative;
+  border-left: 1px solid;
+  border-right: 1px solid;
+  margin-left: -1px;
+  margin-right: -1px;
+  pointer-events: none;
+}
+
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.4em;
+  left: -1px;
+  border-radius: 0.3rem 0.3rem 0.3rem 0;
+  padding: 0.1rem 0.35rem;
+  color: #111117;
+  font-size: 0.6875rem;
+  font-style: normal;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.collaboration-carets__selection {
+  background: rgb(196 181 253 / 0.2);
+}
+
+.shared-code-editor .yRemoteSelection {
+  border-radius: 2px;
+  opacity: 0.45;
+}
+
+.shared-code-editor .yRemoteSelectionHead {
+  position: relative;
+}

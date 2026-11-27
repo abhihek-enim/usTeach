@@ -69,7 +69,11 @@ export class CallSession {
 
   constructor(onChange: (snapshot: CallSnapshot) => void) {
     this.onChange = onChange;
-    this.socket = io({ path: "/socket.io", reconnection: true });
+    const signalingUrl = import.meta.env.VITE_SIGNALING_URL?.trim();
+    this.socket = io(signalingUrl || undefined, {
+      path: "/socket.io",
+      reconnection: true,
+    });
 
     this.socket.on("connect", this.handleConnect);
     this.socket.on("disconnect", this.handleDisconnect);

@@ -35,6 +35,17 @@ This requires `cloudflared` installed and available on `PATH` (restart Git Bash 
 
 The `npm run dev` command remains available for local-only development without a tunnel.
 
+## Deploy with Netlify and Render
+
+The repo includes `netlify.toml` and `render.yaml` for a split deployment. Netlify hosts the Vite frontend. Render runs the Socket.IO signaling service, which the call and shared workspace require. Do not deploy only the static site if you need calls or collaboration.
+
+1. In Netlify, import this GitHub repository and deploy the `main` branch. Netlify reads `netlify.toml`: build command `npm run build`, publish directory `apps/web/dist`, Node.js `22.13.0`.
+2. In Render, create a Blueprint from this same repository and select `render.yaml`. Set `CLIENT_ORIGIN` to the full Netlify site origin, for example `https://your-site.netlify.app` (no trailing slash). Render builds the signaling service and starts it on Render's assigned port.
+3. Copy the Render service URL, such as `https://usteach-signaling.onrender.com`. In Netlify's environment variables, set `VITE_SIGNALING_URL` to that URL, then trigger a new deploy. The browser connects to Render using HTTPS with Socket.IO's WebSocket upgrade.
+4. Open the Netlify HTTPS URL on both devices and join the same session. If Render's free service has been idle, its first connection may take about a minute while it wakes up; use an always-on plan to avoid that delay.
+
+For local development, leave `VITE_SIGNALING_URL` empty; Vite continues proxying `/socket.io` to the local signaling service. Set `ICE_SERVERS_JSON` on Render only if you configure a TURN provider.
+
 ## Checks
 
 ```sh

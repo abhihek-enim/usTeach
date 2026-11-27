@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: usteach-signaling
+    runtime: node
+    buildCommand: npm ci && npm run build --workspace @teaching-room/signaling
+    startCommand: npm run start --workspace @teaching-room/signaling
+    envVars:
+      - key: NODE_VERSION
+        value: 22.13.0
+      - key: CLIENT_ORIGIN
+        sync: false

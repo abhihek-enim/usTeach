@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import {
   Bold,
+  BookOpen,
   Check,
   ChevronDown,
   Code2,
@@ -13,15 +14,19 @@ import {
   List,
   ListOrdered,
   Minus,
+  PanelLeft,
   Plus,
   Quote,
   Redo2,
+  Search,
   Strikethrough,
   Type,
   Undo2,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import type { Editor as TiptapEditor } from "@tiptap/core";
+import { Fragment as ProseMirrorFragment, Slice } from "@tiptap/pm/model";
 import { Collaboration } from "@tiptap/extension-collaboration";
 import { CollaborationCaret } from "@tiptap/extension-collaboration-caret";
 import Link from "@tiptap/extension-link";
@@ -29,8 +34,10 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { StarterKit } from "@tiptap/starter-kit";
 import type {
   CollaborationSnapshot,
+  NotesPage,
   SharedWorkspaceSession,
 } from "@/lib/collaboration/SharedWorkspaceSession";
+import { markdownToTiptapContent } from "./markdown";
 
 type ToolbarLabel =
   | "Bold"
@@ -57,6 +64,11 @@ type BlockKind =
   | "blockquote"
   | "codeBlock"
   | "divider";
+
+interface FlatPage {
+  page: NotesPage;
+  depth: number;
+}
 
 interface SlashCommand {
   from: number;
@@ -156,20 +168,140 @@ const blockItems: {
   },
 ];
 
+function flattenPages(pages: NotesPage[]): FlatPage[] {
+  const knownIds = new Set(pages.map((page) => page.id));
+  const children = new Map<string | null, NotesPage[]>();
+  for (const page of pages) {
+    const parentId =
+      page.parentId && knownIds.has(page.parentId) ? page.parentId : null;
+    const group = children.get(parentId) ?? [];
+    group.push(page);
+    children.set(parentId, group);
+  }
+  children.forEach((group) =>
+    group.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id)),
+  );
+
+  const result: FlatPage[] = [];
+  const appendChildren = (
+    parentId: string | null,
+    depth: number,
+    seen: Set<string>,
+  ) => {
+    for (const page of children.get(parentId) ?? []) {
+      if (seen.has(page.id)) continue;
+      result.push({ page, depth });
+      const childSeen = new Set(seen);
+      childSeen.add(page.id);
+      appendChildren(page.id, depth + 1, childSeen);
+    }
+  };
+  appendChildren(null, 0, new Set());
+  return result;
+}
+
 function findSlashCommand(editor: TiptapEditor): SlashCommand | null {
   const { $from, empty } = editor.state.selection;
   if (!empty || !$from.parent.isTextblock) return null;
-
   const beforeCursor = $from.parent.textContent.slice(0, $from.parentOffset);
   const match = beforeCursor.match(/(?:^|\s)\/([a-z]*)$/i);
   if (!match) return null;
-
   const query = match[1].toLowerCase();
-  return {
-    from: $from.pos - query.length - 1,
-    to: $from.pos,
-    query,
-  };
+  return { from: $from.pos - query.length - 1, to: $from.pos, query };
+}
+
+function PageTree({
+  pages,
+  activePageId,
+  onSelect,
+  onCreate,
+}: {
+  pages: FlatPage[];
+  activePageId: string;
+  onSelect: (id: string) => void;
+  onCreate: (parentId: string | null) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const filteredPages = query.trim()
+    ? pages.filter(({ page }) =>
+        (page.title || "Untitled")
+          .toLowerCase()
+          .includes(query.trim().toLowerCase()),
+      )
+    : pages;
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex items-center justify-between px-4 pb-3 pt-5">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.15em] text-slate-500">
+          Pages
+        </span>
+        <button
+          type="button"
+          onClick={() => onCreate(null)}
+          aria-label="Create page"
+          title="Create page"
+          className="grid size-7 place-items-center rounded-md text-slate-400 transition hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-violet-200"
+        >
+          <Plus size={16} />
+        </button>
+      </div>
+
+      <label className="mx-3 mb-3 flex h-9 items-center gap-2 rounded-lg border border-white/[0.07] bg-black/10 px-2.5 text-slate-500 focus-within:border-violet-300/30">
+        <Search size={14} />
+        <input
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Find a page"
+          aria-label="Find a page"
+          className="min-w-0 flex-1 bg-transparent text-xs text-slate-200 outline-none placeholder:text-slate-600"
+        />
+      </label>
+
+      <button
+        type="button"
+        onClick={() => onCreate(null)}
+        className="mx-3 mb-3 flex h-9 items-center gap-2 rounded-lg bg-violet-300/10 px-3 text-xs font-medium text-violet-100 transition hover:bg-violet-300/[0.16] focus-visible:outline-2 focus-visible:outline-violet-200"
+      >
+        <Plus size={14} /> New page
+      </button>
+
+      <nav
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-5"
+        aria-label="Pages"
+      >
+        {filteredPages.map(({ page, depth }) => (
+          <div key={page.id} className="group flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => onSelect(page.id)}
+              title={page.title || "Untitled"}
+              aria-current={activePageId === page.id ? "page" : undefined}
+              style={{ paddingLeft: `${10 + Math.min(depth, 5) * 13}px` }}
+              className={`flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg pr-2 text-left text-xs transition focus-visible:outline-2 focus-visible:outline-violet-200 ${activePageId === page.id ? "bg-white/[0.09] font-medium text-white" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
+            >
+              <FileText className="shrink-0 opacity-70" size={14} />
+              <span className="truncate">{page.title || "Untitled"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onCreate(page.id)}
+              aria-label={`Create subpage under ${page.title || "Untitled"}`}
+              title="Add subpage"
+              className="grid size-7 shrink-0 place-items-center rounded-md text-slate-600 opacity-0 transition hover:bg-white/[0.08] hover:text-slate-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-violet-200 group-hover:opacity-100"
+            >
+              <Plus size={14} />
+            </button>
+          </div>
+        ))}
+        {filteredPages.length === 0 && (
+          <p className="px-3 py-4 text-xs leading-5 text-slate-500">
+            No pages match “{query}”.
+          </p>
+        )}
+      </nav>
+    </div>
+  );
 }
 
 export function NotesEditor({
@@ -179,30 +311,191 @@ export function NotesEditor({
   session: SharedWorkspaceSession;
   collaboration: CollaborationSnapshot;
 }) {
-  const [, setEditorRevision] = useState(0);
-  const [title, setTitle] = useState(
-    () => session.notesSettings.get("title") ?? "",
+  const [pageId, setPageId] = useState("default");
+  const [, setPageRevision] = useState(0);
+  const [mobilePagesOpen, setMobilePagesOpen] = useState(false);
+  const [localSaveStatus, setLocalSaveStatus] = useState(
+    session.getLocalSaveStatus(),
   );
-  const [slashCommand, setSlashCommand] = useState<SlashCommand | null>(null);
-  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
 
   useEffect(() => {
-    const updateTitle = () =>
-      setTitle(session.notesSettings.get("title") ?? "");
-    session.notesSettings.observe(updateTitle);
-    updateTitle();
-    return () => session.notesSettings.unobserve(updateTitle);
+    const updatePages = () => setPageRevision((revision) => revision + 1);
+    session.notesPages.observe(updatePages);
+    return () => session.notesPages.unobserve(updatePages);
   }, [session]);
 
+  useEffect(() => session.onLocalSaveStatus(setLocalSaveStatus), [session]);
+
+  const pages = flattenPages(Array.from(session.notesPages.values()));
+  const activePage =
+    pages.find(({ page }) => page.id === pageId)?.page ?? pages[0]?.page;
+
+  const createPage = (parentId: string | null) => {
+    const page = session.createNotesPage(parentId);
+    setPageId(page.id);
+    setMobilePagesOpen(false);
+  };
+
+  return (
+    <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#17171b]">
+      <aside className="hidden w-[238px] shrink-0 flex-col border-r border-white/[0.07] bg-[#151519] md:flex">
+        <div className="flex items-center gap-2.5 border-b border-white/[0.06] px-4 py-4">
+          <span className="grid size-8 place-items-center rounded-lg bg-violet-300/10 text-violet-200">
+            <BookOpen size={16} />
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold text-slate-100">
+              Teaching Room
+            </p>
+            <p className="truncate text-[10px] text-slate-500">
+              Shared workspace
+            </p>
+          </div>
+        </div>
+        <PageTree
+          pages={pages}
+          activePageId={activePage?.id ?? ""}
+          onSelect={setPageId}
+          onCreate={createPage}
+        />
+        <div className="border-t border-white/[0.06] px-4 py-3 text-[10px] leading-4 text-slate-600">
+          Pages sync with your participant and save in this browser.
+        </div>
+      </aside>
+
+      {mobilePagesOpen && (
+        <div className="absolute inset-0 z-40 bg-black/55 backdrop-blur-sm md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobilePagesOpen(false)}
+            aria-label="Close page list"
+            className="absolute inset-0 h-full w-full cursor-default"
+          />
+          <aside className="relative flex h-full w-[min(18rem,86vw)] flex-col border-r border-white/10 bg-[#151519] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+              <span className="text-xs font-semibold text-slate-200">
+                Pages
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobilePagesOpen(false)}
+                aria-label="Close page list"
+                className="grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-white/[0.07] hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <PageTree
+              pages={pages}
+              activePageId={activePage?.id ?? ""}
+              onSelect={(id) => {
+                setPageId(id);
+                setMobilePagesOpen(false);
+              }}
+              onCreate={createPage}
+            />
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex min-h-12 items-center justify-between gap-3 border-b border-white/[0.07] px-3 sm:px-5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobilePagesOpen(true)}
+              aria-label="Open pages"
+              className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-violet-200 md:hidden"
+            >
+              <PanelLeft size={16} />
+            </button>
+            <span className="truncate text-xs text-slate-500">
+              {activePage?.parentId ? "Subpage" : "Page"}
+            </span>
+            <span className="text-slate-700">/</span>
+            <span className="truncate text-xs font-medium text-slate-200">
+              {activePage?.title || "Untitled"}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-3 text-[11px]">
+            <span
+              className="inline-flex items-center gap-1.5 text-slate-400"
+              role="status"
+              aria-live="polite"
+            >
+              <span
+                className={`size-1.5 rounded-full ${collaboration.status === "synced" ? "bg-emerald-400" : collaboration.status === "error" ? "bg-rose-400" : "bg-amber-300"}`}
+              />
+              <span className="hidden sm:inline">
+                {
+                  {
+                    offline: "Waiting for connection",
+                    waiting: "Waiting for participant",
+                    syncing: "Syncing",
+                    synced: "Live",
+                    error: "Sync issue",
+                  }[collaboration.status]
+                }
+              </span>
+            </span>
+            <span
+              className={`hidden items-center gap-1.5 sm:inline-flex ${localSaveStatus === "saved" ? "text-slate-500" : "text-rose-300"}`}
+              title={
+                localSaveStatus === "saved"
+                  ? "Automatically saved in this browser"
+                  : "Browser storage could not save this workspace"
+              }
+            >
+              {localSaveStatus === "saved" ? (
+                <Check size={13} />
+              ) : (
+                <X size={13} />
+              )}
+              {localSaveStatus === "saved" ? "Saved here" : "Save issue"}
+            </span>
+          </div>
+        </header>
+
+        {activePage ? (
+          <PageEditor
+            key={activePage.id}
+            page={activePage}
+            session={session}
+            collaboration={collaboration}
+            onTitleChange={(title) =>
+              session.updateNotesPage(activePage.id, { title })
+            }
+          />
+        ) : (
+          <div className="grid min-h-0 flex-1 place-items-center text-sm text-slate-400">
+            Create a page to start writing.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PageEditor({
+  page,
+  session,
+  collaboration,
+  onTitleChange,
+}: {
+  page: NotesPage;
+  session: SharedWorkspaceSession;
+  collaboration: CollaborationSnapshot;
+  onTitleChange: (title: string) => void;
+}) {
+  const [, setEditorRevision] = useState(0);
+  const [slashCommand, setSlashCommand] = useState<SlashCommand | null>(null);
+  const [blockMenuOpen, setBlockMenuOpen] = useState(false);
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
-      StarterKit.configure({
-        undoRedo: false,
-        link: false,
-      }),
+      StarterKit.configure({ undoRedo: false, link: false }),
       Link.configure({ openOnClick: false }),
-      Collaboration.configure({ fragment: session.notes }),
+      Collaboration.configure({ fragment: session.getNotesFragment(page.id) }),
       CollaborationCaret.configure({
         provider: session,
         user: session.awareness.getLocalState()?.user,
@@ -212,7 +505,20 @@ export function NotesEditor({
       attributes: {
         class: "notes-prosemirror",
         "data-notes-editor": "true",
-        "aria-label": "Shared notes editor",
+        "aria-label": `Shared notes page ${page.title || "Untitled"}`,
+      },
+      handlePaste: (view, event) => {
+        const pastedText = event.clipboardData?.getData("text/plain") ?? "";
+        const content = markdownToTiptapContent(pastedText);
+        if (!content) return false;
+
+        const nodes = content.map((node) =>
+          view.state.schema.nodeFromJSON(node),
+        );
+        const slice = new Slice(ProseMirrorFragment.fromArray(nodes), 0, 0);
+        view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+        event.preventDefault();
+        return true;
       },
     },
     onTransaction: ({ editor: activeEditor }) => {
@@ -227,7 +533,6 @@ export function NotesEditor({
   const handleToolbarAction = (label: ToolbarLabel) => {
     if (!editor) return;
     const chain = editor.chain().focus();
-
     switch (label) {
       case "Bold":
         chain.toggleBold().run();
@@ -313,7 +618,6 @@ export function NotesEditor({
     if (slashCommand) {
       chain.deleteRange({ from: slashCommand.from, to: slashCommand.to });
     }
-
     switch (kind) {
       case "paragraph":
         chain.setParagraph();
@@ -343,7 +647,6 @@ export function NotesEditor({
         chain.setHorizontalRule();
         break;
     }
-
     chain.run();
     setSlashCommand(null);
     setBlockMenuOpen(false);
@@ -358,47 +661,10 @@ export function NotesEditor({
     : blockItems;
   const showBlockMenu = blockMenuOpen || Boolean(slashCommand);
 
-  const statusText = {
-    offline: "Waiting for connection",
-    waiting: "Waiting for the other participant",
-    syncing: "Syncing changes",
-    synced: "All changes synced",
-    error: "Sync needs attention",
-  }[collaboration.status];
-
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#17171b]">
-      <div className="flex items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-2.5 sm:px-6">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-violet-300/10 text-violet-200">
-            <FileText size={16} />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-slate-200">
-              Shared notes
-            </p>
-            <p className="truncate text-[11px] text-slate-500">
-              Collaborative page
-            </p>
-          </div>
-        </div>
-        <div
-          className="flex shrink-0 items-center gap-2 text-xs text-slate-400"
-          role="status"
-          aria-live="polite"
-        >
-          <span
-            className={`size-1.5 rounded-full ${collaboration.status === "synced" ? "bg-emerald-400" : collaboration.status === "error" ? "bg-rose-400" : "bg-amber-300"}`}
-          />
-          <span className="hidden sm:inline">{statusText}</span>
-          {collaboration.status === "synced" && (
-            <Check className="text-emerald-400" size={14} />
-          )}
-        </div>
-      </div>
-
+    <div className="notes-editor min-h-0 flex-1 overflow-y-auto px-4 sm:px-7">
       <div
-        className="notes-editor min-h-0 flex-1 overflow-y-auto px-4 sm:px-6"
+        className="relative mx-auto w-full max-w-[760px] pb-32 pt-8 sm:pt-12"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             setSlashCommand(null);
@@ -416,147 +682,139 @@ export function NotesEditor({
           }
         }}
       >
-        <div className="relative mx-auto w-full max-w-[760px] pb-28 pt-8 sm:pt-12">
-          <div className="mb-6 flex items-center gap-2 text-xs text-slate-500">
-            <span>Teaching Room</span>
-            <span className="text-slate-700">/</span>
-            <span className="text-slate-300">Notes</span>
-          </div>
+        <div className="mb-6 flex items-center gap-2 text-xs text-slate-500">
+          <BookOpen size={13} />
+          <span>Teaching Room</span>
+          <span className="text-slate-700">/</span>
+          <span className="text-slate-300">{page.title || "Untitled"}</span>
+        </div>
 
-          <div className="mb-4 grid size-12 place-items-center rounded-xl border border-white/[0.07] bg-white/[0.035] text-2xl shadow-sm">
-            <span aria-hidden="true">📝</span>
-          </div>
-          <input
-            value={title}
-            onChange={(event) => {
-              const nextTitle = event.target.value;
-              setTitle(nextTitle);
-              session.notesSettings.set("title", nextTitle);
-            }}
-            placeholder="Untitled"
-            aria-label="Shared notes page title"
-            className="w-full bg-transparent text-[clamp(2.15rem,5vw,3.1rem)] font-bold leading-[1.1] tracking-[-0.045em] text-white outline-none placeholder:text-slate-600"
-          />
-          <p className="mt-3 text-sm text-slate-500">
-            A page to think, plan, and work together.
-          </p>
+        <div className="mb-4 grid size-12 place-items-center rounded-xl border border-white/[0.07] bg-white/[0.035] text-2xl shadow-sm">
+          <span aria-hidden="true">📝</span>
+        </div>
+        <input
+          value={page.title}
+          onChange={(event) => onTitleChange(event.target.value)}
+          placeholder="Untitled"
+          aria-label="Shared notes page title"
+          className="w-full bg-transparent text-[clamp(2.15rem,5vw,3.1rem)] font-bold leading-[1.1] tracking-[-0.045em] text-white outline-none placeholder:text-slate-600"
+        />
+        <p className="mt-3 text-sm text-slate-500">
+          Write together. Paste Markdown to format it automatically.
+        </p>
 
-          <div className="sticky top-0 z-20 -mx-4 mb-5 mt-7 flex min-w-0 items-center gap-2 border-y border-white/[0.07] bg-[#17171b]/95 px-3 py-2 backdrop-blur-xl sm:-mx-6 sm:px-6">
-            <div className="relative shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setSlashCommand(null);
-                  setBlockMenuOpen((open) => !open);
-                }}
-                aria-expanded={showBlockMenu}
-                aria-haspopup="menu"
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-slate-200 transition hover:bg-white/[0.09] focus-visible:outline-2 focus-visible:outline-violet-200"
+        <div className="sticky top-0 z-20 -mx-4 mb-5 mt-7 flex min-w-0 items-center gap-2 border-y border-white/[0.07] bg-[#17171b]/95 px-3 py-2 backdrop-blur-xl sm:-mx-7 sm:px-6">
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSlashCommand(null);
+                setBlockMenuOpen((open) => !open);
+              }}
+              aria-expanded={showBlockMenu}
+              aria-haspopup="menu"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-slate-200 transition hover:bg-white/[0.09] focus-visible:outline-2 focus-visible:outline-violet-200"
+            >
+              <Plus size={15} /> Add block <ChevronDown size={13} />
+            </button>
+            {showBlockMenu && (
+              <div
+                className="absolute left-0 top-11 z-30 max-h-[min(24rem,60svh)] w-[min(19rem,calc(100vw-3rem))] overflow-y-auto rounded-xl border border-white/10 bg-[#202026] p-1.5 shadow-2xl shadow-black/40"
+                role="menu"
+                aria-label="Add a content block"
               >
-                <Plus size={15} /> Add block <ChevronDown size={13} />
-              </button>
-              {showBlockMenu && (
-                <div
-                  className="absolute left-0 top-11 z-30 max-h-[min(24rem,60svh)] w-[min(19rem,calc(100vw-3rem))] overflow-y-auto rounded-xl border border-white/10 bg-[#202026] p-1.5 shadow-2xl shadow-black/40"
-                  role="menu"
-                  aria-label="Add a content block"
-                >
-                  <p className="px-2.5 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                    {slashCommand ? "Insert a block" : "Basic blocks"}
+                <p className="px-2.5 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  {slashCommand ? "Insert a block" : "Basic blocks"}
+                </p>
+                {filteredBlocks.length > 0 ? (
+                  filteredBlocks.map(
+                    ({ label, description, icon: Icon, kind }) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        role="menuitem"
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={() => insertBlock(kind)}
+                        className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/[0.07] focus-visible:bg-white/[0.07] focus-visible:outline-none"
+                      >
+                        <span className="grid size-8 shrink-0 place-items-center rounded-md border border-white/[0.07] bg-white/[0.025] text-slate-300">
+                          <Icon size={16} />
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-medium text-slate-100">
+                            {label}
+                          </span>
+                          <span className="mt-0.5 block truncate text-[11px] text-slate-500">
+                            {description}
+                          </span>
+                        </span>
+                      </button>
+                    ),
+                  )
+                ) : (
+                  <p className="px-2.5 py-3 text-xs text-slate-400">
+                    No blocks match “{slashCommand?.query}”.
                   </p>
-                  {filteredBlocks.length > 0 ? (
-                    filteredBlocks.map(
-                      ({ label, description, icon: Icon, kind }) => (
-                        <button
-                          key={kind}
-                          type="button"
-                          role="menuitem"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => insertBlock(kind)}
-                          className="flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition hover:bg-white/[0.07] focus-visible:bg-white/[0.07] focus-visible:outline-none"
-                        >
-                          <span className="grid size-8 shrink-0 place-items-center rounded-md border border-white/[0.07] bg-white/[0.025] text-slate-300">
-                            <Icon size={16} />
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-xs font-medium text-slate-100">
-                              {label}
-                            </span>
-                            <span className="mt-0.5 block truncate text-[11px] text-slate-500">
-                              {description}
-                            </span>
-                          </span>
-                        </button>
-                      ),
-                    )
-                  ) : (
-                    <p className="px-2.5 py-3 text-xs text-slate-400">
-                      No blocks match “{slashCommand?.query}”.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <span
-              className="h-5 w-px shrink-0 bg-white/10"
-              aria-hidden="true"
-            />
-            <div
-              className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
-              role="toolbar"
-              aria-label="Notes formatting"
-            >
-              {toolbarItems.map(({ label, icon: Icon, group }, index) => {
-                const active = isActive(label);
-                const disabled =
-                  !editor ||
-                  (label === "Undo" && !editor.can().undo()) ||
-                  (label === "Redo" && !editor.can().redo());
-                const previousGroup = toolbarItems[index - 1]?.group;
-                return (
-                  <Fragment key={label}>
-                    {index > 0 && previousGroup !== group && (
-                      <span
-                        className="mx-1 h-5 w-px shrink-0 bg-white/10"
-                        aria-hidden="true"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      title={label}
-                      aria-label={label}
-                      aria-pressed={active}
-                      disabled={disabled}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={() => handleToolbarAction(label)}
-                      className={`grid size-8 shrink-0 place-items-center rounded-md border border-transparent text-slate-400 transition hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-violet-200 disabled:cursor-not-allowed disabled:opacity-35 ${active ? "border-violet-300/20 bg-violet-300/10 text-violet-100" : ""}`}
-                    >
-                      <Icon size={15} />
-                    </button>
-                  </Fragment>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="relative">
-            {editor?.isEmpty && (
-              <p className="pointer-events-none absolute left-0 top-0 text-[15px] leading-7 text-slate-600">
-                Start writing, or type “/” to add a block…
-              </p>
+                )}
+              </div>
             )}
-            <EditorContent editor={editor} />
           </div>
-          {collaboration.error && (
-            <p
-              className="mt-5 rounded-lg border border-rose-300/15 bg-rose-300/[0.05] px-3 py-2 text-xs text-rose-200"
-              role="status"
-            >
-              {collaboration.error}
+
+          <span className="h-5 w-px shrink-0 bg-white/10" aria-hidden="true" />
+          <div
+            className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+            role="toolbar"
+            aria-label="Notes formatting"
+          >
+            {toolbarItems.map(({ label, icon: Icon, group }, index) => {
+              const active = isActive(label);
+              const disabled =
+                !editor ||
+                (label === "Undo" && !editor.can().undo()) ||
+                (label === "Redo" && !editor.can().redo());
+              const previousGroup = toolbarItems[index - 1]?.group;
+              return (
+                <Fragment key={label}>
+                  {index > 0 && previousGroup !== group && (
+                    <span
+                      className="mx-1 h-5 w-px shrink-0 bg-white/10"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={active}
+                    disabled={disabled}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => handleToolbarAction(label)}
+                    className={`grid size-8 shrink-0 place-items-center rounded-md border border-transparent text-slate-400 transition hover:bg-white/[0.08] hover:text-white focus-visible:outline-2 focus-visible:outline-violet-200 disabled:cursor-not-allowed disabled:opacity-35 ${active ? "border-violet-300/20 bg-violet-300/10 text-violet-100" : ""}`}
+                  >
+                    <Icon size={15} />
+                  </button>
+                </Fragment>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="relative">
+          {editor?.isEmpty && (
+            <p className="pointer-events-none absolute left-0 top-0 text-[15px] leading-7 text-slate-600">
+              Start writing, or type “/” to add a block…
             </p>
           )}
+          <EditorContent editor={editor} />
         </div>
+        {collaboration.error && (
+          <p
+            className="mt-5 rounded-lg border border-rose-300/15 bg-rose-300/[0.05] px-3 py-2 text-xs text-rose-200"
+            role="status"
+          >
+            {collaboration.error}
+          </p>
+        )}
       </div>
     </div>
   );

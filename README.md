@@ -23,7 +23,9 @@ Choose **Join call** to request camera and microphone permission. The first part
 
 The app uses browser WebRTC congestion control and samples local connection stats every two seconds. If packet loss, latency, jitter, or available bitrate stay poor for several samples, it reduces outgoing video from up to 720p to lower resolutions and frame rates; severe sustained conditions can pause outgoing video while leaving the microphone active. Video quality steps back up after the connection remains stable. These measurements stay in the browser and are not stored. A public STUN server is the default; networks that block direct peer connections may need a TURN relay configured through `ICE_SERVERS_JSON`.
 
-The workspace starts closed. Choose **Open workspace** to use Notes, Code, or Board. Notes and Code edits synchronize through the fixed Socket.IO session. The signaling service relays Yjs sync and awareness packets only; it does not keep a document copy. Content lasts only in the connected browsers' memory. The Code language selector synchronizes between participants. JavaScript can be run locally in a disposable Web Worker; output is shown in the Code workspace and execution stops after three seconds. Other languages are editor-only. Board remains a navigation placeholder for a later milestone.
+The workspace starts closed. Choose **Open workspace** to use Notes or Code. Notes pages and the shared code buffer synchronize between participants through the fixed Socket.IO session. The signaling service relays Yjs sync and awareness packets; it does not keep a document copy. Each browser automatically saves its workspace snapshot in local storage, so notes and pages remain available after reload on that browser. Notes supports nested pages, rich text blocks, and Markdown paste that converts headings, lists, quotes, links, and fenced code into formatted content.
+
+In Code, choose **Run on both sides** to send the current JavaScript snapshot to both participants. Each browser runs it in a temporary Web Worker, with a three-second limit, and shares its output in the workspace. Other languages are editor-only. Code execution does not run on the signaling server.
 
 ## HTTPS laptop-and-phone development
 
@@ -68,4 +70,4 @@ ICE_SERVERS_JSON=[{"urls":"turn:turn.example.net:3478","username":"short-lived-u
 
 The signaling server sends this configuration to participants when they join. Use short-lived TURN credentials from your TURN provider; anyone who joins the unauthenticated fixed session can inspect runtime ICE settings. Never commit TURN credentials or put them in browser-exposed `VITE_` variables. STUN alone does not guarantee connectivity on restrictive networks.
 
-The application currently implements M0–M4. Shared Board is planned for a later milestone. It has no accounts, authentication, server-side code execution, data persistence, or session history.
+The application currently implements M0–M4. It has no accounts, authentication, server-side code execution, server-side data storage, or session history. Notes and code persistence is local to each browser.

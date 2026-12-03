@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Check, CircleDot, LoaderCircle, Play, Terminal } from "lucide-react";
 import { loader } from "@monaco-editor/react";
 import Editor from "@monaco-editor/react";
 import * as monaco from "monaco-editor/editor/editor.api.js";
@@ -8,7 +9,11 @@ import "monaco-editor/language/html/monaco.contribution.js";
 import "monaco-editor/language/json/monaco.contribution.js";
 import "monaco-editor/language/typescript/monaco.contribution.js";
 import "monaco-editor/languages/definitions/python/register.js";
-import type { SharedWorkspaceSession } from "@/lib/collaboration/SharedWorkspaceSession";
+import type {
+  SharedCodeRunRequest,
+  SharedCodeRunResult,
+  SharedWorkspaceSession,
+} from "@/lib/collaboration/SharedWorkspaceSession";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker.js?worker";
 import CssWorker from "monaco-editor/language/css/css.worker.js?worker";
@@ -29,6 +34,18 @@ const languages: { id: CodeLanguage; label: string }[] = [
 
 function isCodeLanguage(value: unknown): value is CodeLanguage {
   return languages.some((language) => language.id === value);
+}
+
+function isRunRequest(value: unknown): value is SharedCodeRunRequest {
+  if (typeof value !== "object" || value === null) return false;
+  const request = value as Partial<SharedCodeRunRequest>;
+  return (
+    typeof request.id === "string" &&
+    typeof request.source === "string" &&
+    request.language === "javascript" &&
+    typeof request.requester === "number" &&
+    typeof request.startedAt === "number"
+  );
 }
 
 const workerConstructors = {
@@ -72,8 +89,7 @@ export function CodeEditor({
   const [editor, setEditor] =
     useState<monaco.editor.IStandaloneCodeEditor | null>(null);
   const [remoteCursorStyles, setRemoteCursorStyles] = useState("");
-  const [runOutput, setRunOutput] = useState<string[]>([]);
-  const [isRunning, setIsRunning] = useState(false);
+  const [, setRunRevision] = useState(0);
 
   useEffect(() => {
     const settings = session.codeSettings;
@@ -128,6 +144,16 @@ export function CodeEditor({
     return () => session.awareness.off("change", updateRemoteCursorStyles);
   }, [session]);
 
+  useEffect(() => {
+    const updateRunState = () => setRunRevision((revision) => revision + 1);
+    session.awareness.on("update", updateRunState);
+    session.codeRunResults.observe(updateRunState);
+    return () => {
+      session.awareness.off("update", updateRunState);
+      session.codeRunResults.unobserve(updateRunState);
+    };
+  }, [session]);
+
   const statusText = {
     offline: "Waiting for connection",
     waiting: "Waiting for the other participant",
@@ -136,75 +162,54 @@ export function CodeEditor({
     error: "Code sync needs attention",
   }[collaborationStatus];
 
+  const runRequests = Array.from(session.awareness.getStates().entries())
+    .map(([clientId, state]) => ({
+      clientId,
+      request: isRunRequest(state.codeRun) ? state.codeRun : null,
+    }))
+    .filter(
+      (entry): entry is { clientId: number; request: SharedCodeRunRequest } =>
+        entry.request !== null && entry.request.requester === entry.clientId,
+    )
+    .sort(
+      (left, right) =>
+        right.request.startedAt - left.request.startedAt ||
+        right.request.id.localeCompare(left.request.id),
+    );
+  const latestRun = runRequests[0]?.request ?? null;
+  const remoteParticipantIds = new Set(
+    Array.from(session.awareness.getStates().keys()).filter(
+      (clientId) => clientId !== session.awareness.clientID,
+    ),
+  );
+  const latestResults = latestRun
+    ? Array.from(session.codeRunResults.values()).filter(
+        (result) => result.id === latestRun.id,
+      )
+    : [];
+  const localResult = latestResults.find(
+    (result) => result.participantId === session.awareness.clientID,
+  );
+  const remoteResult = latestResults.find((result) =>
+    remoteParticipantIds.has(result.participantId),
+  );
+  const isRunning = Boolean(
+    latestRun && (!localResult || localResult.status === "running"),
+  );
+
   const runJavaScript = () => {
     if (language !== "javascript") return;
-    setRunOutput([]);
-    setIsRunning(true);
-
-    const workerSource = `
-      const printValue = (value) => {
-        if (typeof value === "string") return value;
-        try { return JSON.stringify(value) ?? String(value); }
-        catch { return String(value); }
-      };
-      self.onmessage = async ({ data: source }) => {
-        const write = (type, values) => self.postMessage({
-          type,
-          text: Array.from(values, printValue).join(" ")
-        });
-        console.log = (...values) => write("log", values);
-        console.info = (...values) => write("log", values);
-        console.warn = (...values) => write("warn", values);
-        console.error = (...values) => write("error", values);
-        try {
-          const result = await new Function(
-            '"use strict"; return (async () => {\\n' + source + '\\n})()'
-          )();
-          if (result !== undefined) self.postMessage({ type: "result", text: printValue(result) });
-          self.postMessage({ type: "done" });
-        } catch (error) {
-          self.postMessage({ type: "error", text: error instanceof Error ? error.stack || error.message : printValue(error) });
-          self.postMessage({ type: "done" });
-        }
-      };
-    `;
-    const workerUrl = URL.createObjectURL(
-      new Blob([workerSource], { type: "text/javascript" }),
-    );
-    const worker = new Worker(workerUrl);
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      window.clearTimeout(timeoutId);
-      worker.terminate();
-      URL.revokeObjectURL(workerUrl);
-      setIsRunning(false);
+    session.codeRunResults.clear();
+    const request: SharedCodeRunRequest = {
+      id:
+        globalThis.crypto?.randomUUID?.() ??
+        `run-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      source: session.code.toString(),
+      language: "javascript",
+      requester: session.awareness.clientID,
+      startedAt: Date.now(),
     };
-    const timeoutId = window.setTimeout(() => {
-      setRunOutput((lines) => [...lines, "Execution stopped after 3 seconds."]);
-      finish();
-    }, 3000);
-
-    worker.onmessage = (
-      event: MessageEvent<{ type: string; text?: string }>,
-    ) => {
-      if (event.data.type === "done") {
-        finish();
-        return;
-      }
-      if (event.data.text) {
-        const prefix = event.data.type === "error" ? "Error: " : "";
-        setRunOutput((lines) =>
-          [...lines, `${prefix}${event.data.text}`].slice(-100),
-        );
-      }
-    };
-    worker.onerror = (event) => {
-      setRunOutput((lines) => [...lines, `Worker error: ${event.message}`]);
-      finish();
-    };
-    worker.postMessage(session.code.toString());
+    session.awareness.setLocalStateField("codeRun", request);
   };
 
   return (
@@ -267,34 +272,117 @@ export function CodeEditor({
         />
       </div>
 
-      <section className="flex max-h-44 min-h-16 flex-col border-t border-white/[0.08] bg-[#101016]">
-        <div className="flex items-center justify-between gap-3 px-4 py-2 sm:px-6">
-          <div className="flex items-center gap-3">
-            <span className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-              Output
+      <section className="flex max-h-64 min-h-40 flex-col border-t border-white/[0.08] bg-[#111116]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-2.5 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="grid size-7 place-items-center rounded-md bg-violet-300/10 text-violet-200">
+              <Terminal size={14} />
             </span>
-            {language !== "javascript" && (
-              <span className="text-xs text-slate-500">
-                Run is available for JavaScript
-              </span>
-            )}
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-slate-200">Run output</p>
+              <p className="truncate text-[10px] text-slate-500">
+                {latestRun
+                  ? `Started by ${latestRun.requester === session.awareness.clientID ? "you" : "your participant"}`
+                  : language === "javascript"
+                    ? "Runs in a worker on both devices"
+                    : "Execution is available for JavaScript"}
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={runJavaScript}
             disabled={language !== "javascript" || isRunning}
-            className="min-h-8 rounded-md bg-violet-500 px-3 text-xs font-semibold text-white transition hover:bg-violet-400 disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-violet-400 px-3.5 text-xs font-semibold text-[#16131d] shadow-sm shadow-violet-950/30 transition hover:bg-violet-300 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            {isRunning ? "Running…" : "Run JavaScript"}
+            {isRunning ? (
+              <LoaderCircle className="animate-spin" size={14} />
+            ) : (
+              <Play size={14} fill="currentColor" />
+            )}
+            {isRunning ? "Running…" : "Run on both sides"}
           </button>
         </div>
-        <pre
-          aria-live="polite"
-          className="min-h-8 overflow-auto px-4 pb-3 font-mono text-xs leading-5 text-slate-200 sm:px-6"
-        >
-          {runOutput.length ? runOutput.join("\n") : "Ready"}
-        </pre>
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-y-auto bg-white/[0.06] sm:grid-cols-2">
+          <RunOutputCard
+            title="This device"
+            result={localResult}
+            request={latestRun}
+            participantAvailable
+          />
+          <RunOutputCard
+            title="Other participant"
+            result={remoteResult}
+            request={latestRun}
+            participantAvailable={remoteParticipantIds.size > 0}
+          />
+        </div>
       </section>
+    </div>
+  );
+}
+
+function RunOutputCard({
+  title,
+  result,
+  request,
+  participantAvailable,
+}: {
+  title: string;
+  result: SharedCodeRunResult | undefined;
+  request: SharedCodeRunRequest | null;
+  participantAvailable: boolean;
+}) {
+  const currentResult = result?.id === request?.id ? result : undefined;
+  const statusText = !request
+    ? "Ready"
+    : currentResult?.status === "running"
+      ? "Running"
+      : currentResult?.status === "complete"
+        ? "Complete"
+        : currentResult?.status === "timeout"
+          ? "Timed out"
+          : currentResult?.status === "error"
+            ? "Error"
+            : participantAvailable
+              ? "Starting"
+              : "Waiting for participant";
+  const isActive = currentResult?.status === "running";
+
+  return (
+    <div className="flex min-h-24 min-w-0 flex-col bg-[#111116] p-3 sm:p-4">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2 text-[11px] font-medium text-slate-300">
+          {isActive ? (
+            <CircleDot
+              className="shrink-0 animate-pulse text-amber-300"
+              size={13}
+            />
+          ) : currentResult?.status === "complete" ? (
+            <Check className="shrink-0 text-emerald-400" size={13} />
+          ) : (
+            <span className="size-1.5 shrink-0 rounded-full bg-slate-600" />
+          )}
+          <span className="truncate">{title}</span>
+        </div>
+        <span className="shrink-0 text-[10px] text-slate-500">
+          {statusText}
+        </span>
+      </div>
+      <pre
+        aria-live="polite"
+        className="min-h-10 flex-1 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-slate-300"
+      >
+        {!request
+          ? "Run shared JavaScript to see the result here."
+          : currentResult?.lines.length
+            ? currentResult.lines.join("\n")
+            : currentResult?.status === "running"
+              ? "Executing…"
+              : participantAvailable
+                ? "Waiting for the result…"
+                : "The other participant is not connected."}
+      </pre>
     </div>
   );
 }

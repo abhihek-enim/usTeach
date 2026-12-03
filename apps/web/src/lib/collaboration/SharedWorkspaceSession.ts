@@ -22,6 +22,58 @@ interface RelayMessage {
   payload: unknown;
 }
 
+export interface NotesPage {
+  id: string;
+  title: string;
+  parentId: string | null;
+  fragmentName: string;
+  createdAt: number;
+}
+
+export interface SharedCodeRunRequest {
+  id: string;
+  source: string;
+  language: "javascript";
+  requester: number;
+  startedAt: number;
+}
+
+export interface SharedCodeRunResult {
+  id: string;
+  participantId: number;
+  lines: string[];
+  status: "running" | "complete" | "timeout" | "error";
+  completedAt: number | null;
+}
+
+export type LocalSaveStatus = "saved" | "error";
+
+const LOCAL_WORKSPACE_KEY = "usteach:shared-workspace:v1";
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(value: string) {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+function makeId() {
+  return (
+    globalThis.crypto?.randomUUID?.() ??
+    `page-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
+}
+
 function toUint8Array(value: unknown): Uint8Array | null {
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
   if (ArrayBuffer.isView(value)) {
@@ -34,18 +86,32 @@ export class SharedWorkspaceSession {
   readonly doc = new Y.Doc();
   readonly notes = this.doc.getXmlFragment("notes");
   readonly notesSettings = this.doc.getMap<string>("notes-settings");
+  readonly notesPages = this.doc.getMap<NotesPage>("notes-pages");
   readonly code = this.doc.getText("code");
   readonly codeSettings = this.doc.getMap<string>("code-settings");
-  readonly board = this.doc.getMap<unknown>("board");
+  readonly codeRunResults =
+    this.doc.getMap<SharedCodeRunResult>("code-run-results");
   readonly awareness = new awarenessProtocol.Awareness(this.doc);
 
   private readonly provider: SocketYjsProvider;
+  private readonly localSaveListeners = new Set<
+    (status: LocalSaveStatus) => void
+  >();
+  private localSaveStatus: LocalSaveStatus = "saved";
+  private localSaveTimer: number | null = null;
 
   constructor(
     socket: Socket,
     callSession: PeerConnectionSource,
     onSnapshot: (snapshot: CollaborationSnapshot) => void,
   ) {
+    this.restoreLocalWorkspace();
+    this.ensureDefaultNotesPage();
+    this.doc.on("update", this.handleLocalUpdate);
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", this.flushLocalWorkspace);
+      window.addEventListener("storage", this.handleStorageUpdate);
+    }
     this.provider = new SocketYjsProvider(
       socket,
       callSession,
@@ -55,10 +121,120 @@ export class SharedWorkspaceSession {
     );
   }
 
+  createNotesPage(parentId: string | null = null) {
+    const id = makeId();
+    const page: NotesPage = {
+      id,
+      title: "Untitled",
+      parentId,
+      fragmentName: `notes-page:${id}`,
+      createdAt: Date.now(),
+    };
+    this.notesPages.set(id, page);
+    this.doc.getXmlFragment(page.fragmentName);
+    return page;
+  }
+
+  updateNotesPage(id: string, patch: Partial<Pick<NotesPage, "title">>) {
+    const page = this.notesPages.get(id);
+    if (!page) return;
+    this.notesPages.set(id, { ...page, ...patch });
+  }
+
+  getNotesFragment(id: string) {
+    const page = this.notesPages.get(id);
+    return this.doc.getXmlFragment(
+      page?.fragmentName ?? (id === "default" ? "notes" : `notes-page:${id}`),
+    );
+  }
+
+  getLocalSaveStatus() {
+    return this.localSaveStatus;
+  }
+
+  onLocalSaveStatus(listener: (status: LocalSaveStatus) => void) {
+    this.localSaveListeners.add(listener);
+    listener(this.localSaveStatus);
+    return () => {
+      this.localSaveListeners.delete(listener);
+    };
+  }
+
   destroy() {
+    this.flushLocalWorkspace();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", this.flushLocalWorkspace);
+      window.removeEventListener("storage", this.handleStorageUpdate);
+    }
+    this.doc.off("update", this.handleLocalUpdate);
     this.provider.destroy();
     this.awareness.destroy();
     this.doc.destroy();
+  }
+
+  private ensureDefaultNotesPage() {
+    if (this.notesPages.has("default")) return;
+    this.notesPages.set("default", {
+      id: "default",
+      title: this.notesSettings.get("title") ?? "",
+      parentId: null,
+      fragmentName: "notes",
+      createdAt: 0,
+    });
+  }
+
+  private restoreLocalWorkspace() {
+    if (typeof window === "undefined") return;
+    try {
+      const saved = window.localStorage.getItem(LOCAL_WORKSPACE_KEY);
+      if (saved) {
+        Y.applyUpdate(this.doc, base64ToBytes(saved), "local-storage");
+      }
+    } catch {
+      this.setLocalSaveStatus("error");
+    }
+  }
+
+  private readonly handleLocalUpdate = () => {
+    if (typeof window === "undefined") return;
+    if (this.localSaveTimer !== null) {
+      window.clearTimeout(this.localSaveTimer);
+    }
+    this.localSaveTimer = window.setTimeout(this.flushLocalWorkspace, 250);
+  };
+
+  private readonly handleStorageUpdate = (event: StorageEvent) => {
+    if (event.key !== LOCAL_WORKSPACE_KEY || !event.newValue) return;
+    try {
+      Y.applyUpdate(
+        this.doc,
+        base64ToBytes(event.newValue),
+        "local-storage-event",
+      );
+    } catch {
+      this.setLocalSaveStatus("error");
+    }
+  };
+
+  private readonly flushLocalWorkspace = () => {
+    if (typeof window === "undefined") return;
+    if (this.localSaveTimer !== null) {
+      window.clearTimeout(this.localSaveTimer);
+      this.localSaveTimer = null;
+    }
+    try {
+      const update = Y.encodeStateAsUpdate(this.doc);
+      window.localStorage.setItem(LOCAL_WORKSPACE_KEY, bytesToBase64(update));
+      this.setLocalSaveStatus("saved");
+    } catch {
+      this.setLocalSaveStatus("error");
+    }
+  };
+
+  private setLocalSaveStatus(status: LocalSaveStatus) {
+    if (this.localSaveStatus === status) return;
+    this.localSaveStatus = status;
+    this.localSaveListeners.forEach((listener) => listener(status));
   }
 }
 

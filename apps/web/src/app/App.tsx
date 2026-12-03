@@ -10,7 +10,6 @@ import {
   LoaderCircle,
   Mic,
   MicOff,
-  PencilRuler,
   Phone,
   PhoneOff,
   Radio,
@@ -21,6 +20,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallSession } from "@/hooks/useCallSession";
+import { useSharedCodeRunner } from "@/features/code/useSharedCodeRunner";
 
 const NotesEditor = lazy(() =>
   import("@/features/notes/NotesEditor").then((module) => ({
@@ -33,12 +33,11 @@ const CodeEditor = lazy(() =>
   })),
 );
 
-type WorkspaceId = "notes" | "code" | "board";
+type WorkspaceId = "notes" | "code";
 
 const workspaces: { id: WorkspaceId; label: string; icon: LucideIcon }[] = [
   { id: "notes", label: "Notes", icon: BookOpen },
   { id: "code", label: "Code", icon: Code2 },
-  { id: "board", label: "Board", icon: PencilRuler },
 ];
 
 const callStatusLabels = {
@@ -55,13 +54,13 @@ const callStatusLabels = {
 } as const;
 
 const workspaceDescriptions: Record<WorkspaceId, string> = {
-  notes: "Shared, session-only notes.",
+  notes: "Shared pages and notes.",
   code: "One shared code buffer with synchronized language selection.",
-  board: "The shared whiteboard is not available yet.",
 };
 
 export default function App() {
   const call = useCallSession();
+  useSharedCodeRunner(call.workspaceSession);
   const [activeWorkspace, setActiveWorkspace] = useState<WorkspaceId>("notes");
   const [isWorkspaceVisible, setWorkspaceVisible] = useState(false);
   const localVideoRef = useRef<HTMLVideoElement>(null);
@@ -421,8 +420,8 @@ function WorkspacePanel({
             <Icon className="text-violet-200" size={17} /> {workspace.label}
           </div>
           <span className="inline-flex items-center gap-2 text-xs text-slate-500">
-            <span className="size-1.5 rounded-full bg-emerald-400" />{" "}
-            Session-only
+            <span className="size-1.5 rounded-full bg-emerald-400" /> Shared
+            workspace
           </span>
         </div>
       )}

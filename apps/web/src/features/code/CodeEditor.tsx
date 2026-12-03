@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
 import { loader } from "@monaco-editor/react";
 import Editor from "@monaco-editor/react";
-import * as monaco from "monaco-editor";
+import * as monaco from "monaco-editor/editor/editor.api.js";
 import { MonacoBinding } from "y-monaco";
+import "monaco-editor/language/css/monaco.contribution.js";
+import "monaco-editor/language/html/monaco.contribution.js";
+import "monaco-editor/language/json/monaco.contribution.js";
+import "monaco-editor/language/typescript/monaco.contribution.js";
+import "monaco-editor/languages/definitions/python/register.js";
 import type { SharedWorkspaceSession } from "@/lib/collaboration/SharedWorkspaceSession";
 import EditorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker.js?worker";

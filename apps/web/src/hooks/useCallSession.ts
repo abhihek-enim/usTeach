@@ -56,6 +56,7 @@ export function useCallSession() {
     collaborationSnapshot,
     join: () => sessionRef.current?.join(),
     leave: () => sessionRef.current?.leave(),
+    reconnectMedia: () => sessionRef.current?.reconnectMedia(),
     toggleMicrophone: () => sessionRef.current?.toggleMicrophone(),
     toggleCamera: () => sessionRef.current?.toggleCamera(),
   };

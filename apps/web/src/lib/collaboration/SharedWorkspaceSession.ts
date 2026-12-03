@@ -33,6 +33,7 @@ function toUint8Array(value: unknown): Uint8Array | null {
 export class SharedWorkspaceSession {
   readonly doc = new Y.Doc();
   readonly notes = this.doc.getXmlFragment("notes");
+  readonly notesSettings = this.doc.getMap<string>("notes-settings");
   readonly code = this.doc.getText("code");
   readonly codeSettings = this.doc.getMap<string>("code-settings");
   readonly board = this.doc.getMap<unknown>("board");

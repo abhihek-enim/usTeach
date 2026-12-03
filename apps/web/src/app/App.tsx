@@ -15,6 +15,9 @@ import {
   PhoneOff,
   Radio,
   Users,
+  Wifi,
+  WifiOff,
+  RefreshCw,
   type LucideIcon,
 } from "lucide-react";
 import { useCallSession } from "@/hooks/useCallSession";
@@ -135,6 +138,38 @@ export default function App() {
               <span className="inline-flex min-h-9 items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 text-slate-300">
                 <Users size={14} /> {call.snapshot.participantCount}/2
               </span>
+              {call.snapshot.peerReconnecting && (
+                <span
+                  className="inline-flex min-h-9 items-center gap-2 rounded-full border border-amber-300/20 bg-amber-300/[0.07] px-3 text-amber-100"
+                  role="status"
+                >
+                  <WifiOff size={14} /> Other participant reconnecting
+                </span>
+              )}
+              {call.snapshot.localStream && (
+                <span
+                  className={`inline-flex min-h-9 items-center gap-2 rounded-full border px-3 ${call.snapshot.networkQuality === "poor" ? "border-rose-300/20 bg-rose-300/[0.07] text-rose-100" : call.snapshot.networkQuality === "fair" || call.snapshot.videoQuality !== "high" ? "border-amber-300/20 bg-amber-300/[0.07] text-amber-100" : "border-emerald-300/20 bg-emerald-300/[0.07] text-emerald-100"}`}
+                  aria-live="polite"
+                >
+                  {call.snapshot.networkQuality === "poor" ||
+                  call.snapshot.videoQuality === "paused" ? (
+                    <WifiOff size={14} />
+                  ) : (
+                    <Wifi size={14} />
+                  )}
+                  {call.snapshot.videoQuality === "paused"
+                    ? "Audio prioritized"
+                    : call.snapshot.networkQuality === "poor"
+                      ? "Poor connection"
+                      : call.snapshot.networkQuality === "fair"
+                        ? "Weak connection"
+                        : call.snapshot.networkQuality === "unknown"
+                          ? "Checking connection"
+                          : call.snapshot.videoQuality !== "high"
+                            ? "Video quality reduced"
+                            : "Connection good"}
+                </span>
+              )}
             </div>
           </div>
 
@@ -301,6 +336,15 @@ export default function App() {
                   onClick={call.toggleCamera}
                   icon={call.snapshot.cameraEnabled ? Camera : CameraOff}
                 />
+                {call.snapshot.callStatus === "failed" && (
+                  <button
+                    type="button"
+                    onClick={call.reconnectMedia}
+                    className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border border-amber-300/20 bg-amber-300/[0.08] px-4 py-3 text-sm font-medium text-amber-100 transition hover:bg-amber-300/[0.14] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200 sm:w-auto"
+                  >
+                    <RefreshCw size={16} /> Try reconnect
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={call.leave}
@@ -371,14 +415,17 @@ function WorkspacePanel({
   const Icon = workspace.icon;
   return (
     <div className="flex min-h-[40svh] flex-1 flex-col lg:min-h-0">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-6">
-        <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
-          <Icon className="text-violet-200" size={17} /> {workspace.label}
+      {workspace.id !== "notes" && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
+            <Icon className="text-violet-200" size={17} /> {workspace.label}
+          </div>
+          <span className="inline-flex items-center gap-2 text-xs text-slate-500">
+            <span className="size-1.5 rounded-full bg-emerald-400" />{" "}
+            Session-only
+          </span>
         </div>
-        <span className="inline-flex items-center gap-2 text-xs text-slate-500">
-          <span className="size-1.5 rounded-full bg-emerald-400" /> Session-only
-        </span>
-      </div>
+      )}
       {workspace.id === "notes" ? (
         session ? (
           <Suspense

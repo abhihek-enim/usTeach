@@ -14,6 +14,7 @@ import {
   Link2,
   List,
   ListOrdered,
+  ListTree,
   Minus,
   PanelLeft,
   PanelLeftClose,
@@ -84,6 +85,12 @@ interface SlashCommand {
   from: number;
   to: number;
   query: string;
+}
+
+interface NoteSection {
+  id: string;
+  title: string;
+  level: number;
 }
 
 const toolbarItems: {
@@ -463,7 +470,7 @@ export function NotesEditor({
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#17171b]">
       <aside
-        className={`hidden shrink-0 flex-col border-r border-white/[0.07] bg-[#151519] transition-[width] duration-200 md:flex ${isSidebarCollapsed ? "w-12" : "w-[238px]"}`}
+        className={`hidden min-h-0 shrink-0 flex-col overflow-hidden border-r border-white/[0.07] bg-[#151519] transition-[width] duration-200 md:flex ${isSidebarCollapsed ? "w-12" : "w-[238px]"}`}
       >
         <div
           className={`flex min-h-[65px] items-center gap-2.5 border-b border-white/[0.06] py-4 ${isSidebarCollapsed ? "justify-center px-1" : "justify-between px-4"}`}
@@ -550,7 +557,7 @@ export function NotesEditor({
         </div>
       )}
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="flex min-h-12 items-center justify-between gap-3 border-b border-white/[0.07] px-3 sm:px-5">
           <div className="flex min-w-0 items-center gap-2">
             <button
@@ -639,9 +646,12 @@ function PageEditor({
   collaboration: CollaborationSnapshot;
   onTitleChange: (title: string) => void;
 }) {
-  const [, setEditorRevision] = useState(0);
+  const [editorRevision, setEditorRevision] = useState(0);
   const [slashCommand, setSlashCommand] = useState<SlashCommand | null>(null);
   const [blockMenuOpen, setBlockMenuOpen] = useState(false);
+  const [sectionNavigationOpen, setSectionNavigationOpen] = useState(false);
+  const [sections, setSections] = useState<NoteSection[]>([]);
+  const [activeSectionId, setActiveSectionId] = useState("");
   const editor = useEditor({
     immediatelyRender: false,
     extensions: [
@@ -675,14 +685,60 @@ function PageEditor({
         },
       },
     },
-    onTransaction: ({ editor: activeEditor }) => {
-      setEditorRevision((revision) => revision + 1);
+    onTransaction: ({ editor: activeEditor, transaction }) => {
       setSlashCommand(findSlashCommand(activeEditor));
+      if (transaction.docChanged) {
+        setEditorRevision((revision) => revision + 1);
+      }
     },
     onSelectionUpdate: ({ editor: activeEditor }) => {
       setSlashCommand(findSlashCommand(activeEditor));
     },
   });
+
+  useEffect(() => {
+    if (!editor) return;
+    const headingElements = Array.from(
+      editor.view.dom.querySelectorAll<HTMLElement>("h1, h2, h3"),
+    );
+    const nextSections = headingElements.map((element, index) => {
+      const id = `notes-section-${index}`;
+      element.id = id;
+      return {
+        id,
+        title: element.textContent?.trim() || `Section ${index + 1}`,
+        level: Number(element.tagName.slice(1)),
+      };
+    });
+    setSections(nextSections);
+    setActiveSectionId((current) =>
+      nextSections.some((section) => section.id === current)
+        ? current
+        : (nextSections[0]?.id ?? ""),
+    );
+
+    const scrollRoot = editor.view.dom.closest(".notes-editor");
+    if (!scrollRoot || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const firstVisible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort(
+            (left, right) =>
+              left.boundingClientRect.top - right.boundingClientRect.top,
+          )[0];
+        const id = (firstVisible?.target as HTMLElement | undefined)?.id;
+        if (id) setActiveSectionId(id);
+      },
+      {
+        root: scrollRoot,
+        rootMargin: "-4rem 0px -70% 0px",
+        threshold: 0,
+      },
+    );
+    headingElements.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, [editor, editorRevision, page.id]);
 
   const rawBodyMarkdown = editor ? getPlainMarkdownFromEditor(editor) : null;
   const parsedBodyMarkdown = rawBodyMarkdown
@@ -844,13 +900,14 @@ function PageEditor({
   const showBlockMenu = blockMenuOpen || Boolean(slashCommand);
 
   return (
-    <div className="notes-editor min-h-0 flex-1 overflow-y-auto px-4 sm:px-7">
+    <div className="notes-editor min-h-0 flex-1 overscroll-contain overflow-y-auto px-4 sm:px-7">
       <div
         className="relative mx-auto w-full max-w-[760px] pb-32 pt-8 sm:pt-12"
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             setSlashCommand(null);
             setBlockMenuOpen(false);
+            setSectionNavigationOpen(false);
           }
           if (
             event.key === "Enter" &&
@@ -1001,6 +1058,53 @@ function PageEditor({
                 </Fragment>
               );
             })}
+          </div>
+          <div className="relative ml-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setSectionNavigationOpen((open) => !open)}
+              aria-expanded={sectionNavigationOpen}
+              aria-controls="notes-section-navigation"
+              aria-label="Navigate note sections"
+              title="On this page"
+              disabled={sections.length === 0}
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 text-xs font-medium text-slate-200 transition hover:bg-white/[0.09] focus-visible:outline-2 focus-visible:outline-violet-200 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ListTree size={15} />
+              <span className="hidden sm:inline">Sections</span>
+            </button>
+            {sectionNavigationOpen && (
+              <nav
+                id="notes-section-navigation"
+                className="absolute right-0 top-11 z-40 max-h-[min(65svh,32rem)] w-[min(22rem,calc(100vw-5rem))] overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#202026] p-2 shadow-2xl shadow-black/45"
+                aria-label="Sections in this note"
+              >
+                <p className="px-2 pb-2 pt-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                  On this page
+                </p>
+                {sections.map((section) => (
+                  <button
+                    key={section.id}
+                    type="button"
+                    aria-current={
+                      activeSectionId === section.id ? "location" : undefined
+                    }
+                    onClick={() => {
+                      document.getElementById(section.id)?.scrollIntoView({
+                        behavior: "smooth",
+                        block: "start",
+                      });
+                      setActiveSectionId(section.id);
+                      setSectionNavigationOpen(false);
+                    }}
+                    className={`block w-full truncate rounded-lg py-2 pr-2 text-left text-xs transition focus-visible:outline-2 focus-visible:outline-violet-200 ${activeSectionId === section.id ? "bg-white/[0.09] font-medium text-white" : "text-slate-400 hover:bg-white/[0.06] hover:text-slate-100"}`}
+                    style={{ paddingLeft: `${8 + (section.level - 1) * 14}px` }}
+                  >
+                    {section.title}
+                  </button>
+                ))}
+              </nav>
+            )}
           </div>
         </div>
 

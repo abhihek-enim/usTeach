@@ -101,13 +101,13 @@ export default function App() {
 
   return (
     <main
-      className={`relative flex text-slate-100 ${isImmersiveCall ? "h-svh min-h-[420px] flex-col overflow-hidden bg-black p-0" : "min-h-screen flex-col bg-[#111117] px-4 py-4 pb-40 sm:px-6 sm:py-5 sm:pb-28 lg:px-8"}`}
+      className={`relative flex text-slate-100 ${isImmersiveCall ? "h-svh min-h-[420px] flex-col overflow-hidden bg-black p-0" : isWorkspaceVisible ? "h-svh min-h-0 flex-col overflow-hidden bg-[#111117] px-4 pt-4 pb-0 sm:px-6 sm:pt-5 lg:px-8" : "min-h-screen flex-col bg-[#111117] px-4 py-4 pb-40 sm:px-6 sm:py-5 sm:pb-28 lg:px-8"}`}
     >
       <div
-        className={`relative mx-auto flex w-full flex-1 flex-col ${isImmersiveCall ? "max-w-none gap-0" : "max-w-[1600px] gap-4"}`}
+        className={`relative mx-auto flex min-h-0 w-full flex-1 flex-col ${isImmersiveCall ? "max-w-none gap-0" : "max-w-[1600px] gap-4"}`}
       >
         <header
-          className={`flex flex-col gap-4 border-b border-white/10 pb-4 ${isImmersiveCall ? "absolute inset-x-0 top-0 z-20 rounded-b-[28px] border-white/20 bg-[#111117]/45 px-4 py-4 backdrop-blur-xl sm:px-6 lg:px-8" : ""}`}
+          className={`flex shrink-0 flex-col gap-4 border-b border-white/10 pb-4 ${isImmersiveCall ? "absolute inset-x-0 top-0 z-20 rounded-b-[28px] border-white/20 bg-[#111117]/45 px-4 py-4 backdrop-blur-xl sm:px-6 lg:px-8" : ""}`}
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -200,7 +200,9 @@ export default function App() {
           className={
             isImmersiveCall
               ? "absolute inset-0"
-              : `grid flex-1 content-start gap-4 ${isWorkspaceVisible ? "lg:grid-cols-[minmax(0,3fr)_minmax(230px,1fr)]" : "lg:grid-cols-1"}`
+              : isWorkspaceVisible
+                ? "grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(6rem,18svh)] gap-2 overflow-hidden lg:grid-cols-[minmax(0,3fr)_minmax(230px,1fr)] lg:grid-rows-1 lg:gap-4"
+                : "grid flex-1 content-start gap-4 lg:grid-cols-1"
           }
         >
           {isWorkspaceVisible && (
@@ -209,7 +211,7 @@ export default function App() {
               id="workspace-panel"
               role="tabpanel"
               aria-labelledby={`tab-${activeWorkspace}`}
-              className="flex min-h-[40svh] min-w-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#191922] lg:min-h-[calc(100svh-210px)]"
+              className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#191922]"
             >
               <WorkspacePanel
                 workspace={activeTab}
@@ -223,7 +225,7 @@ export default function App() {
           <aside
             key="participant-videos"
             aria-label="Participants"
-            className={`min-w-0 ${isImmersiveCall ? "absolute inset-0 overflow-hidden bg-black" : `grid content-start gap-4 ${isWorkspaceVisible ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"}`}`}
+            className={`min-w-0 ${isImmersiveCall ? "absolute inset-0 overflow-hidden bg-black" : isWorkspaceVisible ? "grid h-full min-h-0 grid-cols-2 gap-2 lg:grid-cols-1 lg:grid-rows-2" : "grid content-start gap-4 grid-cols-1 sm:grid-cols-2"}`}
           >
             <VideoTile
               label="You"
@@ -291,7 +293,7 @@ export default function App() {
         </div>
 
         <footer
-          className={`z-30 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 ${isImmersiveCall ? "absolute inset-x-0 bottom-0 flex justify-center" : "fixed inset-x-0 bottom-0 border-t border-white/10 bg-[#111117]/95 backdrop-blur sm:px-6 lg:px-8"}`}
+          className={`z-30 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 ${isImmersiveCall ? "absolute inset-x-0 bottom-0 flex justify-center" : isWorkspaceVisible ? "shrink-0 border-t border-white/10 bg-[#111117]/95 backdrop-blur sm:px-6 lg:px-8" : "fixed inset-x-0 bottom-0 border-t border-white/10 bg-[#111117]/95 backdrop-blur sm:px-6 lg:px-8"}`}
         >
           <div
             className={`mx-auto grid grid-cols-2 items-center justify-center gap-2 sm:flex sm:flex-wrap sm:gap-3 ${isImmersiveCall ? "w-fit max-w-[calc(100%-1rem)] rounded-[28px] border border-white/20 bg-[#28262b]/55 px-3 py-2 shadow-2xl backdrop-blur-2xl sm:px-5" : "w-full max-w-[1600px]"}`}
@@ -413,7 +415,7 @@ function WorkspacePanel({
 }) {
   const Icon = workspace.icon;
   return (
-    <div className="flex min-h-[40svh] flex-1 flex-col lg:min-h-0">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {workspace.id !== "notes" && (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2 text-sm font-medium text-slate-200">
@@ -493,11 +495,11 @@ function VideoTile({
       : displayMode === "picture-in-picture"
         ? "bottom-36 right-4 z-10 size-[clamp(5.5rem,10vw,10.5rem)] rounded-full border-2 border-white/80 shadow-2xl sm:bottom-24 sm:right-6"
         : compact
-          ? "min-h-36 lg:min-h-0"
+          ? "h-full min-h-0"
           : "";
   const positionClass = displayMode === "standard" ? "relative" : "absolute";
   const aspectClass =
-    displayMode === "stage"
+    displayMode === "stage" || compact
       ? "aspect-auto"
       : displayMode === "picture-in-picture"
         ? "aspect-square"

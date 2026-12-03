@@ -52,6 +52,7 @@ button {
   font-weight: 650;
   line-height: 1.25;
   letter-spacing: -0.025em;
+  scroll-margin-top: 5.5rem;
 }
 
 .notes-editor .notes-prosemirror h1 {

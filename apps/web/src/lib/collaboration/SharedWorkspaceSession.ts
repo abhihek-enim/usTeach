@@ -141,6 +141,41 @@ export class SharedWorkspaceSession {
     this.notesPages.set(id, { ...page, ...patch });
   }
 
+  deleteNotesPage(id: string) {
+    if (!this.notesPages.has(id)) return [];
+
+    const childrenByParent = new Map<string, string[]>();
+    this.notesPages.forEach((page) => {
+      if (!page.parentId) return;
+      const children = childrenByParent.get(page.parentId) ?? [];
+      children.push(page.id);
+      childrenByParent.set(page.parentId, children);
+    });
+
+    const deletedIds: string[] = [];
+    const visit = (pageId: string) => {
+      if (deletedIds.includes(pageId)) return;
+      deletedIds.push(pageId);
+      (childrenByParent.get(pageId) ?? []).forEach(visit);
+    };
+    visit(id);
+
+    this.doc.transact(() => {
+      deletedIds.forEach((pageId) => {
+        const page = this.notesPages.get(pageId);
+        if (!page) return;
+        const fragment = this.doc.getXmlFragment(page.fragmentName);
+        if (fragment.length > 0) fragment.delete(0, fragment.length);
+        this.notesPages.delete(pageId);
+      });
+      if (deletedIds.includes("default")) {
+        this.notesSettings.set("default-page-deleted", "true");
+      }
+    });
+
+    return deletedIds;
+  }
+
   getNotesFragment(id: string) {
     const page = this.notesPages.get(id);
     return this.doc.getXmlFragment(
@@ -173,7 +208,12 @@ export class SharedWorkspaceSession {
   }
 
   private ensureDefaultNotesPage() {
-    if (this.notesPages.has("default")) return;
+    if (
+      this.notesPages.has("default") ||
+      this.notesSettings.get("default-page-deleted") === "true"
+    ) {
+      return;
+    }
     this.notesPages.set("default", {
       id: "default",
       title: this.notesSettings.get("title") ?? "",

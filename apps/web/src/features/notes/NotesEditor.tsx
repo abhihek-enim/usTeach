@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronRight,
   Code2,
   FileText,
   Heading1,
@@ -15,11 +16,14 @@ import {
   ListOrdered,
   Minus,
   PanelLeft,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Quote,
   Redo2,
   Search,
   Strikethrough,
+  Trash2,
   Type,
   Undo2,
   X,
@@ -72,6 +76,7 @@ type BlockKind =
 interface FlatPage {
   page: NotesPage;
   depth: number;
+  hasChildren: boolean;
 }
 
 interface SlashCommand {
@@ -172,7 +177,10 @@ const blockItems: {
   },
 ];
 
-function flattenPages(pages: NotesPage[]): FlatPage[] {
+function flattenPages(
+  pages: NotesPage[],
+  collapsedIds: ReadonlySet<string> = new Set(),
+): FlatPage[] {
   const knownIds = new Set(pages.map((page) => page.id));
   const children = new Map<string | null, NotesPage[]>();
   for (const page of pages) {
@@ -194,7 +202,9 @@ function flattenPages(pages: NotesPage[]): FlatPage[] {
   ) => {
     for (const page of children.get(parentId) ?? []) {
       if (seen.has(page.id)) continue;
-      result.push({ page, depth });
+      const pageChildren = children.get(page.id) ?? [];
+      result.push({ page, depth, hasChildren: pageChildren.length > 0 });
+      if (collapsedIds.has(page.id)) continue;
       const childSeen = new Set(seen);
       childSeen.add(page.id);
       appendChildren(page.id, depth + 1, childSeen);
@@ -252,20 +262,29 @@ function PageTree({
   activePageId,
   onSelect,
   onCreate,
+  onDelete,
 }: {
-  pages: FlatPage[];
+  pages: NotesPage[];
   activePageId: string;
   onSelect: (id: string) => void;
   onCreate: (parentId: string | null) => void;
+  onDelete: (page: NotesPage) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const treePages = flattenPages(
+    pages,
+    query.trim() ? new Set() : collapsedIds,
+  );
   const filteredPages = query.trim()
-    ? pages.filter(({ page }) =>
+    ? treePages.filter(({ page }) =>
         (page.title || "Untitled")
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
       )
-    : pages;
+    : treePages;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -307,15 +326,49 @@ function PageTree({
         className="min-h-0 flex-1 overflow-y-auto px-2 pb-5"
         aria-label="Pages"
       >
-        {filteredPages.map(({ page, depth }) => (
-          <div key={page.id} className="group flex items-center gap-0.5">
+        {filteredPages.map(({ page, depth, hasChildren }) => (
+          <div
+            key={page.id}
+            className="group flex items-center gap-0.5 rounded-lg pr-0.5"
+            style={{ paddingLeft: `${Math.min(depth, 5) * 13}px` }}
+          >
+            {hasChildren ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setCollapsedIds((current) => {
+                    const next = new Set(current);
+                    if (next.has(page.id)) next.delete(page.id);
+                    else next.add(page.id);
+                    return next;
+                  })
+                }
+                aria-label={`${!query.trim() && collapsedIds.has(page.id) ? "Expand" : "Collapse"} subpages under ${page.title || "Untitled"}`}
+                aria-expanded={
+                  Boolean(query.trim()) || !collapsedIds.has(page.id)
+                }
+                title={
+                  !query.trim() && collapsedIds.has(page.id)
+                    ? "Expand subpages"
+                    : "Collapse subpages"
+                }
+                className="grid size-6 shrink-0 place-items-center rounded-md text-slate-500 transition hover:bg-white/[0.08] hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-violet-200"
+              >
+                {!query.trim() && collapsedIds.has(page.id) ? (
+                  <ChevronRight size={14} />
+                ) : (
+                  <ChevronDown size={14} />
+                )}
+              </button>
+            ) : (
+              <span className="w-6 shrink-0" aria-hidden="true" />
+            )}
             <button
               type="button"
               onClick={() => onSelect(page.id)}
               title={page.title || "Untitled"}
               aria-current={activePageId === page.id ? "page" : undefined}
-              style={{ paddingLeft: `${10 + Math.min(depth, 5) * 13}px` }}
-              className={`flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg pr-2 text-left text-xs transition focus-visible:outline-2 focus-visible:outline-violet-200 ${activePageId === page.id ? "bg-white/[0.09] font-medium text-white" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
+              className={`flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 pr-2 text-left text-xs transition focus-visible:outline-2 focus-visible:outline-violet-200 ${activePageId === page.id ? "bg-white/[0.09] font-medium text-white" : "text-slate-400 hover:bg-white/[0.05] hover:text-slate-200"}`}
             >
               <FileText className="shrink-0 opacity-70" size={14} />
               <span className="truncate">{page.title || "Untitled"}</span>
@@ -325,9 +378,18 @@ function PageTree({
               onClick={() => onCreate(page.id)}
               aria-label={`Create subpage under ${page.title || "Untitled"}`}
               title="Add subpage"
-              className="grid size-7 shrink-0 place-items-center rounded-md text-slate-600 opacity-0 transition hover:bg-white/[0.08] hover:text-slate-200 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-violet-200 group-hover:opacity-100"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-slate-500 opacity-100 transition hover:bg-white/[0.08] hover:text-slate-200 focus-visible:outline-2 focus-visible:outline-violet-200 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
             >
-              <Plus size={14} />
+              <Plus size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={() => onDelete(page)}
+              aria-label={`Delete ${page.title || "Untitled"}`}
+              title="Delete page and subpages"
+              className="grid size-6 shrink-0 place-items-center rounded-md text-slate-500 opacity-100 transition hover:bg-rose-400/10 hover:text-rose-300 focus-visible:outline-2 focus-visible:outline-rose-300 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+            >
+              <Trash2 size={13} />
             </button>
           </div>
         ))}
@@ -351,6 +413,7 @@ export function NotesEditor({
   const [pageId, setPageId] = useState("default");
   const [, setPageRevision] = useState(0);
   const [mobilePagesOpen, setMobilePagesOpen] = useState(false);
+  const [isSidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [localSaveStatus, setLocalSaveStatus] = useState(
     session.getLocalSaveStatus(),
   );
@@ -364,6 +427,7 @@ export function NotesEditor({
   useEffect(() => session.onLocalSaveStatus(setLocalSaveStatus), [session]);
 
   const pages = flattenPages(Array.from(session.notesPages.values()));
+  const pageRecords = Array.from(session.notesPages.values());
   const activePage =
     pages.find(({ page }) => page.id === pageId)?.page ?? pages[0]?.page;
 
@@ -373,31 +437,79 @@ export function NotesEditor({
     setMobilePagesOpen(false);
   };
 
+  const deletePage = (page: NotesPage) => {
+    const title = page.title || "Untitled";
+    if (
+      !window.confirm(
+        `Delete “${title}” and all of its subpages? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+
+    const deletedIds = session.deleteNotesPage(page.id);
+    if (deletedIds.includes(pageId)) {
+      const nextPageId =
+        page.parentId && session.notesPages.has(page.parentId)
+          ? page.parentId
+          : (Array.from(session.notesPages.keys())[0] ?? "");
+      setPageId(nextPageId);
+    }
+    setMobilePagesOpen(false);
+  };
+
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#17171b]">
-      <aside className="hidden w-[238px] shrink-0 flex-col border-r border-white/[0.07] bg-[#151519] md:flex">
-        <div className="flex items-center gap-2.5 border-b border-white/[0.06] px-4 py-4">
-          <span className="grid size-8 place-items-center rounded-lg bg-violet-300/10 text-violet-200">
-            <BookOpen size={16} />
-          </span>
-          <div className="min-w-0">
-            <p className="truncate text-xs font-semibold text-slate-100">
-              Teaching Room
-            </p>
-            <p className="truncate text-[10px] text-slate-500">
-              Shared workspace
-            </p>
-          </div>
+      <aside
+        className={`hidden shrink-0 flex-col border-r border-white/[0.07] bg-[#151519] transition-[width] duration-200 md:flex ${isSidebarCollapsed ? "w-12" : "w-[238px]"}`}
+      >
+        <div
+          className={`flex min-h-[65px] items-center gap-2.5 border-b border-white/[0.06] py-4 ${isSidebarCollapsed ? "justify-center px-1" : "justify-between px-4"}`}
+        >
+          {!isSidebarCollapsed && (
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-violet-300/10 text-violet-200">
+                <BookOpen size={16} />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-slate-100">
+                  Teaching Room
+                </p>
+                <p className="truncate text-[10px] text-slate-500">
+                  Shared workspace
+                </p>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            aria-label={`${isSidebarCollapsed ? "Expand" : "Collapse"} pages sidebar`}
+            aria-expanded={!isSidebarCollapsed}
+            title={`${isSidebarCollapsed ? "Expand" : "Collapse"} pages sidebar`}
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 transition hover:bg-white/[0.07] hover:text-white focus-visible:outline-2 focus-visible:outline-violet-200"
+          >
+            {isSidebarCollapsed ? (
+              <PanelLeftOpen size={16} />
+            ) : (
+              <PanelLeftClose size={16} />
+            )}
+          </button>
         </div>
-        <PageTree
-          pages={pages}
-          activePageId={activePage?.id ?? ""}
-          onSelect={setPageId}
-          onCreate={createPage}
-        />
-        <div className="border-t border-white/[0.06] px-4 py-3 text-[10px] leading-4 text-slate-600">
-          Pages sync with your participant and save in this browser.
-        </div>
+        {!isSidebarCollapsed && (
+          <>
+            <PageTree
+              pages={pageRecords}
+              activePageId={activePage?.id ?? ""}
+              onSelect={setPageId}
+              onCreate={createPage}
+              onDelete={deletePage}
+            />
+            <div className="border-t border-white/[0.06] px-4 py-3 text-[10px] leading-4 text-slate-600">
+              Pages sync with your participant and save in this browser.
+            </div>
+          </>
+        )}
       </aside>
 
       {mobilePagesOpen && (
@@ -423,13 +535,14 @@ export function NotesEditor({
               </button>
             </div>
             <PageTree
-              pages={pages}
+              pages={pageRecords}
               activePageId={activePage?.id ?? ""}
               onSelect={(id) => {
                 setPageId(id);
                 setMobilePagesOpen(false);
               }}
               onCreate={createPage}
+              onDelete={deletePage}
             />
           </aside>
         </div>

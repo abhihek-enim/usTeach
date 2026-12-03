@@ -37,7 +37,11 @@ import type {
   NotesPage,
   SharedWorkspaceSession,
 } from "@/lib/collaboration/SharedWorkspaceSession";
-import { markdownToTiptapContent } from "./markdown";
+import {
+  markdownDocumentTitle,
+  markdownToTiptapContent,
+  type MarkdownNode,
+} from "./markdown";
 
 type ToolbarLabel =
   | "Bold"
@@ -208,6 +212,39 @@ function findSlashCommand(editor: TiptapEditor): SlashCommand | null {
   if (!match) return null;
   const query = match[1].toLowerCase();
   return { from: $from.pos - query.length - 1, to: $from.pos, query };
+}
+
+function firstHeadingIndex(content: MarkdownNode[]) {
+  return content.findIndex((node) => node.type === "heading");
+}
+
+function withoutFirstHeading(content: MarkdownNode[]) {
+  const headingIndex = firstHeadingIndex(content);
+  return headingIndex < 0
+    ? content
+    : content.filter((_, index) => index !== headingIndex);
+}
+
+function insertMarkdownNodes(
+  editor: TiptapEditor,
+  content: MarkdownNode[],
+  replaceExisting: boolean,
+) {
+  if (!content.length) return;
+  const nodes = content.map((node) => editor.schema.nodeFromJSON(node));
+  const fragment = ProseMirrorFragment.fromArray(nodes);
+  const transaction = replaceExisting
+    ? editor.state.tr.replaceWith(0, editor.state.doc.content.size, fragment)
+    : editor.state.tr.insert(editor.state.doc.content.size, fragment);
+  editor.view.dispatch(transaction.scrollIntoView());
+}
+
+function getPlainMarkdownFromEditor(editor: TiptapEditor) {
+  const { doc } = editor.state;
+  for (let index = 0; index < doc.childCount; index += 1) {
+    if (doc.child(index).type.name !== "paragraph") return null;
+  }
+  return doc.textBetween(0, doc.content.size, "\n", "\n");
 }
 
 function PageTree({
@@ -507,18 +544,20 @@ function PageEditor({
         "data-notes-editor": "true",
         "aria-label": `Shared notes page ${page.title || "Untitled"}`,
       },
-      handlePaste: (view, event) => {
-        const pastedText = event.clipboardData?.getData("text/plain") ?? "";
-        const content = markdownToTiptapContent(pastedText);
-        if (!content) return false;
+      handleDOMEvents: {
+        paste: (view, event) => {
+          const pastedText = event.clipboardData?.getData("text/plain") ?? "";
+          const content = markdownToTiptapContent(pastedText);
+          if (!content) return false;
 
-        const nodes = content.map((node) =>
-          view.state.schema.nodeFromJSON(node),
-        );
-        const slice = new Slice(ProseMirrorFragment.fromArray(nodes), 0, 0);
-        view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
-        event.preventDefault();
-        return true;
+          const nodes = content.map((node) =>
+            view.state.schema.nodeFromJSON(node),
+          );
+          const slice = new Slice(ProseMirrorFragment.fromArray(nodes), 0, 0);
+          view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+          event.preventDefault();
+          return true;
+        },
       },
     },
     onTransaction: ({ editor: activeEditor }) => {
@@ -529,6 +568,34 @@ function PageEditor({
       setSlashCommand(findSlashCommand(activeEditor));
     },
   });
+
+  const rawBodyMarkdown = editor ? getPlainMarkdownFromEditor(editor) : null;
+  const parsedBodyMarkdown = rawBodyMarkdown
+    ? markdownToTiptapContent(rawBodyMarkdown)
+    : null;
+  const pastedTitle = markdownDocumentTitle(page.title);
+  const pastedTitleContent = pastedTitle
+    ? markdownToTiptapContent(page.title)
+    : null;
+  const canFormatPastedMarkdown =
+    Boolean(parsedBodyMarkdown) || Boolean(pastedTitleContent);
+
+  const formatPastedMarkdown = () => {
+    if (!editor) return;
+    if (pastedTitle && pastedTitleContent) {
+      onTitleChange(pastedTitle);
+      const bodyContent = withoutFirstHeading(pastedTitleContent);
+      insertMarkdownNodes(
+        editor,
+        bodyContent,
+        Boolean(parsedBodyMarkdown) || editor.isEmpty,
+      );
+      return;
+    }
+    if (parsedBodyMarkdown) {
+      insertMarkdownNodes(editor, parsedBodyMarkdown, true);
+    }
+  };
 
   const handleToolbarAction = (label: ToolbarLabel) => {
     if (!editor) return;
@@ -695,6 +762,19 @@ function PageEditor({
         <input
           value={page.title}
           onChange={(event) => onTitleChange(event.target.value)}
+          onPaste={(event) => {
+            const source = event.clipboardData.getData("text/plain");
+            const title = markdownDocumentTitle(source);
+            const content = title ? markdownToTiptapContent(source) : null;
+            if (!title || !content || !editor) return;
+            event.preventDefault();
+            onTitleChange(title);
+            insertMarkdownNodes(
+              editor,
+              withoutFirstHeading(content),
+              editor.isEmpty,
+            );
+          }}
           placeholder="Untitled"
           aria-label="Shared notes page title"
           className="w-full bg-transparent text-[clamp(2.15rem,5vw,3.1rem)] font-bold leading-[1.1] tracking-[-0.045em] text-white outline-none placeholder:text-slate-600"
@@ -702,6 +782,16 @@ function PageEditor({
         <p className="mt-3 text-sm text-slate-500">
           Write together. Paste Markdown to format it automatically.
         </p>
+
+        {canFormatPastedMarkdown && (
+          <button
+            type="button"
+            onClick={formatPastedMarkdown}
+            className="mt-4 inline-flex min-h-9 items-center gap-2 rounded-lg border border-violet-300/20 bg-violet-300/[0.08] px-3 text-xs font-medium text-violet-100 transition hover:border-violet-300/35 hover:bg-violet-300/[0.13] focus-visible:outline-2 focus-visible:outline-violet-200"
+          >
+            <FileText size={14} /> Format pasted Markdown
+          </button>
+        )}
 
         <div className="sticky top-0 z-20 -mx-4 mb-5 mt-7 flex min-w-0 items-center gap-2 border-y border-white/[0.07] bg-[#17171b]/95 px-3 py-2 backdrop-blur-xl sm:-mx-7 sm:px-6">
           <div className="relative shrink-0">

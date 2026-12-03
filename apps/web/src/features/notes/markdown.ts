@@ -3,13 +3,13 @@ interface MarkdownMark {
   attrs?: Record<string, string>;
 }
 
-interface MarkdownText {
+export interface MarkdownText {
   type: "text";
   text: string;
   marks?: MarkdownMark[];
 }
 
-interface MarkdownNode {
+export interface MarkdownNode {
   type: string;
   attrs?: Record<string, string | number>;
   content?: MarkdownNode[] | MarkdownText[];
@@ -80,8 +80,48 @@ function isBlockStart(line: string) {
   );
 }
 
+function decodeEntities(source: string) {
+  return source.replace(
+    /&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,
+    (entity, code: string) => {
+      const normalized = code.toLowerCase();
+      if (normalized === "amp") return "&";
+      if (normalized === "lt") return "<";
+      if (normalized === "gt") return ">";
+      if (normalized === "quot") return '"';
+      if (normalized === "apos") return "'";
+      if (normalized === "nbsp") return " ";
+
+      const numeric = normalized.startsWith("#x")
+        ? Number.parseInt(normalized.slice(2), 16)
+        : Number.parseInt(normalized.slice(1), 10);
+      try {
+        return Number.isFinite(numeric)
+          ? String.fromCodePoint(numeric)
+          : entity;
+      } catch {
+        return entity;
+      }
+    },
+  );
+}
+
+function normalizeMarkdown(source: string) {
+  return decodeEntities(source)
+    .replace(/\u00a0/g, " ")
+    .replace(/\r\n?/g, "\n")
+    .replace(/\\[ \t]*\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/^(#{1,6}\s+\*\*[^*\n]+\*\*)[ \t]+(?=\S)/gm, "$1\n")
+    .replace(/([^\n])\s+(#{1,6}\s+)/g, "$1\n$2")
+    .replace(/([^\n])\s+(>\s+)/g, "$1\n$2")
+    .replace(/([^\n])\s+([-*+]\s+(?=[A-Z]|\[))/g, "$1\n$2")
+    .replace(/([^\n])\s+(\d+[.)]\s+)/g, "$1\n$2");
+}
+
 export function markdownToTiptapContent(source: string): MarkdownNode[] | null {
-  const normalized = source.replace(/\r\n?/g, "\n");
+  const normalized = normalizeMarkdown(source).trim();
+  if (!normalized) return null;
   const looksLikeMarkdown =
     /^\s*(?:#{1,6}\s|>|[-*+]\s+|\d+[.)]\s+|```|(?:-{3,}|\*{3,}|_{3,})\s*$)/m.test(
       normalized,
@@ -188,4 +228,21 @@ export function markdownToTiptapContent(source: string): MarkdownNode[] | null {
 
   flushParagraph();
   return content.length ? content : null;
+}
+
+function nodeText(node: MarkdownNode | MarkdownText): string {
+  if ("text" in node && typeof node.text === "string") return node.text;
+  if ("content" in node && Array.isArray(node.content)) {
+    return node.content.map((child) => nodeText(child)).join("");
+  }
+  return "";
+}
+
+export function markdownDocumentTitle(source: string) {
+  const content = markdownToTiptapContent(source);
+  if (!content || content.length < 2) return null;
+  const firstHeading = content.find((node) => node.type === "heading");
+  if (!firstHeading) return null;
+  const title = nodeText(firstHeading).trim();
+  return title && title.length <= 120 ? title : null;
 }

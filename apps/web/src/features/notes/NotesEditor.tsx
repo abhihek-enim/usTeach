@@ -46,6 +46,7 @@ import {
   markdownToTiptapContent,
   type MarkdownNode,
 } from "./markdown";
+import { seedNotionNotes } from "./notionSeed";
 
 type ToolbarLabel =
   | "Bold"
@@ -425,6 +426,7 @@ export function NotesEditor({
   }, [session]);
 
   useEffect(() => session.onLocalSaveStatus(setLocalSaveStatus), [session]);
+  useEffect(() => seedNotionNotes(session), [session]);
 
   const pages = flattenPages(Array.from(session.notesPages.values()));
   const pageRecords = Array.from(session.notesPages.values());

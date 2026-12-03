@@ -80,6 +80,12 @@ function isBlockStart(line: string) {
   );
 }
 
+function isBareCodeStart(line: string) {
+  return /^(?:\s*(?:const|let|var|function|class|async\s+function|export|import|return|if\s*\(|for\s*\(|while\s*\(|try\b|catch\b|finally\b|throw\b|await\b|fetch\s*\(|console\.|document\.|window\.|use[A-Z]\w*\s*\(|<[A-Z][\w.]*(?:\s|>|\/)))/.test(
+    line,
+  );
+}
+
 function decodeEntities(source: string) {
   return source.replace(
     /&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi,
@@ -163,6 +169,24 @@ export function markdownToTiptapContent(source: string): MarkdownNode[] | null {
         type: "codeBlock",
         ...(fence[1] ? { attrs: { language: fence[1] } } : {}),
         content: code ? [{ type: "text", text: code }] : [],
+      });
+      continue;
+    }
+
+    if (isBareCodeStart(line)) {
+      flushParagraph();
+      const codeLines: string[] = [];
+      while (
+        index < lines.length &&
+        lines[index].trim() &&
+        (codeLines.length === 0 || !isBlockStart(lines[index]))
+      ) {
+        codeLines.push(lines[index]);
+        index += 1;
+      }
+      content.push({
+        type: "codeBlock",
+        content: [{ type: "text", text: codeLines.join("\n") }],
       });
       continue;
     }
